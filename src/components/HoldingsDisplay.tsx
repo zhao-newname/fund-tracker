@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { StockHoldingDetail } from '../types/fund';
 import { valuationCalculator } from '../services/valuationCalculator';
 import { formatNumber, formatPercent } from '../utils/format';
@@ -12,11 +12,7 @@ export default function HoldingsDisplay({ fundCode }: HoldingsDisplayProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadHoldings();
-  }, [fundCode]);
-
-  const loadHoldings = async () => {
+  const loadHoldings = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -28,7 +24,11 @@ export default function HoldingsDisplay({ fundCode }: HoldingsDisplayProps) {
     } finally {
       setLoading(false);
     }
-  };
+  }, [fundCode]);
+
+  useEffect(() => {
+    void loadHoldings();
+  }, [loadHoldings]);
 
   if (loading) {
     return (

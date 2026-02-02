@@ -11,7 +11,7 @@ export interface Fund {
   indexCode?: string;      // 跟踪指数代码
   indexName?: string;      // 跟踪指数名称
   isIndexFund?: boolean;   // 是否为指数型基金
-  estimateMethod?: 'holding' | 'index' | 'realtime';  // 估值方法
+  estimateMethod?: 'holding' | 'index' | 'realtime' | 'official';  // 估值方法
   // 历史涨跌幅统计
   weekGrowth?: number;     // 最近7日涨跌幅
   monthGrowth?: number;    // 最近30日涨跌幅（可选）
@@ -28,6 +28,11 @@ export interface FundSearchResult {
   code: string;
   name: string;
   type: string;
+}
+
+export interface FundHistoryItem {
+  FSRQ: string;
+  DWJZ: string;
 }
 
 export interface AppSettings {

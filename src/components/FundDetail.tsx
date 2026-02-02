@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import type { Fund } from '../types/fund';
+import type { Fund, FundHistoryItem } from '../types/fund';
 import { fundApi } from '../services/fundApi';
 import { formatNumber, formatPercent } from '../utils/format';
 import { getTradingStatus } from '../utils/tradingTime';
@@ -15,14 +15,10 @@ interface FundDetailProps {
 
 export default function FundDetail({ code, onBack }: FundDetailProps) {
   const [fund, setFund] = useState<Fund | null>(null);
-  const [history, setHistory] = useState<any[]>([]);
+  const [history, setHistory] = useState<FundHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    loadFundData();
-  }, [code]);
-
-  const loadFundData = async () => {
+  const loadFundData = useCallback(async () => {
     setLoading(true);
     const [fundData, historyData] = await Promise.all([
       fundApi.getFundDetail(code),
@@ -30,9 +26,14 @@ export default function FundDetail({ code, onBack }: FundDetailProps) {
     ]);
 
     setFund(fundData);
-    setHistory(historyData.reverse());
+    setHistory([...historyData].reverse());
     setLoading(false);
-  };
+  }, [code]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadFundData();
+  }, [loadFundData]);
 
   if (loading) {
     return (
@@ -55,7 +56,7 @@ export default function FundDetail({ code, onBack }: FundDetailProps) {
   const tradingStatus = getTradingStatus();
 
   const chartData = history.map(item => ({
-    date: item.FSRQ?.substring(5) || '',
+    date: item.FSRQ ? item.FSRQ.substring(5) : '',
     value: parseFloat(item.DWJZ) || 0,
   }));
 
@@ -150,7 +151,7 @@ export default function FundDetail({ code, onBack }: FundDetailProps) {
         <HoldingsDisplay fundCode={code} />
       </div>
 
-      <Calculator fundCode={code} currentValue={fund.estimatedValue} />
+      <Calculator key={code} fundCode={code} currentValue={fund.estimatedValue} />
     </div>
   );
 }

@@ -23,18 +23,36 @@ export default function FundSearch({ onFundAdded }: FundSearchProps) {
   }, []);
 
   useEffect(() => {
+    let active = true;
     const timer = setTimeout(async () => {
-      if (keyword.trim()) {
+      const query = keyword.trim();
+      if (query) {
         setLoading(true);
-        const data = await fundApi.searchFund(keyword);
-        setResults(data);
-        setLoading(false);
+        try {
+          const data = await fundApi.searchFund(query);
+          if (active) {
+            setResults(data);
+          }
+        } catch (error) {
+          console.error('Search fund error:', error);
+          if (active) {
+            setResults([]);
+          }
+        } finally {
+          if (active) {
+            setLoading(false);
+          }
+        }
       } else {
         setResults([]);
+        setLoading(false);
       }
     }, 300);
 
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [keyword]);
 
   const handleAdd = (fund: FundSearchResult) => {
@@ -61,6 +79,7 @@ export default function FundSearch({ onFundAdded }: FundSearchProps) {
     // 保存数据
     storage.addFavorite(selectedFund.code);
     storage.updateHolding(selectedFund.code, parseFloat(shares), parseFloat(cost));
+    storage.updateFundMeta(selectedFund.code, selectedFund.name, selectedFund.type);
     setFavorites(storage.getFavorites());
     setShowDialog(false);
     setKeyword('');

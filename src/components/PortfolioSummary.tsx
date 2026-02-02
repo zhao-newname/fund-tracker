@@ -1,5 +1,6 @@
 import type { Fund } from '../types/fund';
 import { formatNumber, formatPercent } from '../utils/format';
+import { isTradingTime } from '../utils/tradingTime';
 
 interface PortfolioSummaryProps {
   funds: Fund[];
@@ -11,13 +12,18 @@ export default function PortfolioSummary({ funds, holdings }: PortfolioSummaryPr
   let totalAssets = 0;
   let totalCost = 0;
   let dailyProfit = 0;
+  const isTrading = isTradingTime();
 
   funds.forEach(fund => {
     const holding = holdings[fund.code];
     if (holding) {
       const currentValue = fund.estimatedValue * holding.shares;
       const costValue = holding.cost * holding.shares;
-      const prevValue = fund.netValue * holding.shares;
+      let prevValue = fund.netValue * holding.shares;
+      if (!isTrading && fund.dayGrowth) {
+        const prevNetValue = fund.netValue / (1 + fund.dayGrowth / 100);
+        prevValue = prevNetValue * holding.shares;
+      }
 
       totalAssets += currentValue;
       totalCost += costValue;

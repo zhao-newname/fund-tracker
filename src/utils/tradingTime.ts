@@ -2,11 +2,27 @@
  * 交易时间工具函数
  */
 
+const CHINA_TIMEZONE_OFFSET_MINUTES = 8 * 60;
+
+const getChinaTimeParts = (date: Date) => {
+  const utcTime = date.getTime() + date.getTimezoneOffset() * 60000;
+  const chinaTime = new Date(utcTime + CHINA_TIMEZONE_OFFSET_MINUTES * 60000);
+
+  return {
+    year: chinaTime.getUTCFullYear(),
+    month: chinaTime.getUTCMonth() + 1,
+    date: chinaTime.getUTCDate(),
+    day: chinaTime.getUTCDay(),
+    hours: chinaTime.getUTCHours(),
+    minutes: chinaTime.getUTCMinutes(),
+  };
+};
+
 /**
  * 判断是否为交易日（简化版，不考虑节假日）
  */
 export function isTradingDay(date: Date = new Date()): boolean {
-  const day = date.getDay();
+  const { day } = getChinaTimeParts(date);
   // 周一到周五
   return day >= 1 && day <= 5;
 }
@@ -19,8 +35,7 @@ export function isTradingTime(date: Date = new Date()): boolean {
     return false;
   }
 
-  const hours = date.getHours();
-  const minutes = date.getMinutes();
+  const { hours, minutes } = getChinaTimeParts(date);
   const time = hours * 100 + minutes;
 
   // 上午：9:30-11:30
@@ -51,8 +66,7 @@ export function getTradingStatus(date: Date = new Date()): {
     };
   }
 
-  const hours = date.getHours();
-  const minutes = date.getMinutes();
+  const { hours, minutes } = getChinaTimeParts(date);
   const time = hours * 100 + minutes;
 
   // 上午交易时间
@@ -104,12 +118,19 @@ export function getTradingStatus(date: Date = new Date()): {
  */
 export function formatTradingStatus(): string {
   const status = getTradingStatus();
-  const now = new Date();
-  const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+  const { hours, minutes } = getChinaTimeParts(new Date());
+  const timeStr = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
 
   if (status.isTrading) {
     return `${status.description} ${timeStr}`;
   }
 
   return status.description;
+}
+
+export function getChinaDateString(date: Date = new Date()): string {
+  const { year, month, date: dayOfMonth } = getChinaTimeParts(date);
+  const monthStr = month.toString().padStart(2, '0');
+  const dayStr = dayOfMonth.toString().padStart(2, '0');
+  return `${year}-${monthStr}-${dayStr}`;
 }

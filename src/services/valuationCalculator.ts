@@ -1,5 +1,7 @@
-import type { Fund, StockHoldingDetail } from '../types/fund';
+import type { Fund, StockHoldingDetail, FundHistoryItem } from '../types/fund';
 import { valuationCorrection } from './valuationCorrection';
+import { getFundIndexConfig } from './fundIndexConfig';
+import { getChinaDateString } from '../utils/tradingTime';
 
 interface StockHolding {
   code: string;
@@ -29,6 +31,10 @@ interface FundBasicInfo {
   indexCode?: string;
   indexName?: string;
   isIndexFund?: boolean;
+  // 官方估值数据（作为回退方案）
+  officialEstimatedValue?: number;
+  officialEstimatedGrowth?: number;
+  officialUpdateTime?: string;
 }
 
 export class ValuationCalculator {
@@ -148,7 +154,7 @@ export class ValuationCalculator {
   /**
    * 获取基金历史净值数据
    */
-  private async getFundHistoryData(fundCode: string, days: number = 10): Promise<any[]> {
+  private async getFundHistoryData(fundCode: string, days: number = 10): Promise<FundHistoryItem[]> {
     try {
       const url = `/api/history/f10/lsjz?fundCode=${fundCode}&pageIndex=1&pageSize=${days}`;
       const response = await fetch(url);
@@ -178,22 +184,24 @@ export class ValuationCalculator {
         return {};
       }
 
+      const sortedHistory = [...history].sort((a, b) => b.FSRQ.localeCompare(a.FSRQ));
+
       // 计算7日涨跌幅
       let weekGrowth: number | undefined;
 
       // 使用历史数据中的最新净值（第一条）作为基准
       // 因为currentNetValue可能不是最新的
-      if (history.length >= 7) {
-        const latestValue = parseFloat(history[0].DWJZ);  // 最新净值
-        const weekAgoValue = parseFloat(history[6].DWJZ); // 7个交易日前的净值
+      if (sortedHistory.length >= 7) {
+        const latestValue = parseFloat(sortedHistory[0].DWJZ);  // 最新净值
+        const weekAgoValue = parseFloat(sortedHistory[6].DWJZ); // 7个交易日前的净值
 
         if (latestValue > 0 && weekAgoValue > 0) {
           weekGrowth = ((latestValue - weekAgoValue) / weekAgoValue) * 100;
 
           console.log(`7日涨跌幅计算 [${fundCode}]:`, {
-            最新日期: history[0].FSRQ,
+            最新日期: sortedHistory[0].FSRQ,
             最新净值: latestValue,
-            七日前日期: history[6].FSRQ,
+            七日前日期: sortedHistory[6].FSRQ,
             七日前净值: weekAgoValue,
             涨跌幅: weekGrowth.toFixed(2) + '%',
           });
@@ -218,7 +226,7 @@ export class ValuationCalculator {
       let formattedCode = indexCode;
       if (!indexCode.startsWith('sh') && !indexCode.startsWith('sz')) {
         // 根据指数代码判断市场
-        if (indexCode.startsWith('000') || indexCode.startsWith('399')) {
+        if (indexCode.startsWith('399')) {
           formattedCode = `sz${indexCode}`;
         } else {
           formattedCode = `sh${indexCode}`;
@@ -319,10 +327,26 @@ export class ValuationCalculator {
     estimatedValue: number;
     estimatedGrowth: number;
     updateTime: string;
-    estimateMethod: 'holding' | 'index' | 'realtime';
+    estimateMethod: 'official' | 'holding' | 'index' | 'realtime';
   }> {
     try {
-      // 如果是指数型基金且有指数代码，使用指数跟踪法
+      // 优先级1: 使用官方估值（最准确）
+      if (fundInfo?.officialEstimatedGrowth !== undefined && fundInfo.officialEstimatedValue) {
+        console.log(`使用官方估值 [${fundCode}]:`, {
+          官方估值: fundInfo.officialEstimatedValue,
+          官方涨跌: fundInfo.officialEstimatedGrowth.toFixed(2) + '%',
+          更新时间: fundInfo.officialUpdateTime,
+        });
+
+        return {
+          estimatedValue: fundInfo.officialEstimatedValue,
+          estimatedGrowth: fundInfo.officialEstimatedGrowth,
+          updateTime: fundInfo.officialUpdateTime || new Date().toISOString(),
+          estimateMethod: 'official',
+        };
+      }
+
+      // 优先级2: 如果是指数型基金且有指数代码，使用指数跟踪法
       if (fundInfo?.isIndexFund && fundInfo.indexCode) {
         return await this.calculateIndexFundValuation(
           fundCode,
@@ -332,7 +356,7 @@ export class ValuationCalculator {
         );
       }
 
-      // 否则使用持仓加权法
+      // 优先级3: 使用持仓加权法（最后的选择）
       return await this.calculateHoldingBasedValuation(fundCode, lastNetValue);
     } catch (error) {
       console.error('计算估值失败:', error);
@@ -439,9 +463,9 @@ export class ValuationCalculator {
         }
       });
 
-      // 4. 计算原始估算涨跌幅
+      // 4. 计算原始估算涨跌幅（加权平均）
       const rawEstimatedGrowth = totalWeight > 0
-        ? totalWeightedChange / 100  // 转换为小数
+        ? totalWeightedChange / totalWeight  // 用总权重归一化
         : 0;
 
       // 5. 应用修正系数
@@ -494,7 +518,7 @@ export class ValuationCalculator {
       const basicInfo = await this.getFundBasicInfo(fundCode);
       if (!basicInfo) return null;
 
-      // 2. 计算实时估值
+      // 2. 计算实时估值（内部已按优先级处理：官方估值 > 指数跟踪 > 持仓加权）
       const valuation = await this.calculateValuation(
         fundCode,
         basicInfo.netValue,
@@ -504,13 +528,39 @@ export class ValuationCalculator {
       // 3. 计算历史涨跌幅（7日、30日等）
       const historicalGrowth = await this.calculateHistoricalGrowth(fundCode);
 
+      // 4. 计算当日实际涨跌幅（基于历史净值）
+      let dayGrowth = 0;
+      try {
+        const history = await this.getFundHistoryData(fundCode, 10);
+        const sortedHistory = [...history].sort((a, b) => b.FSRQ.localeCompare(a.FSRQ));
+
+        if (sortedHistory.length >= 2) {
+          const latestValue = parseFloat(sortedHistory[0].DWJZ);
+          const prevValue = parseFloat(sortedHistory[1].DWJZ);
+
+          if (prevValue > 0) {
+            dayGrowth = ((latestValue - prevValue) / prevValue) * 100;
+
+            console.log(`当日实际涨跌幅 [${fundCode}]:`, {
+              最新净值: latestValue,
+              最新日期: sortedHistory[0].FSRQ,
+              前一日净值: prevValue,
+              前一日日期: sortedHistory[1].FSRQ,
+              涨跌幅: dayGrowth.toFixed(2) + '%',
+            });
+          }
+        }
+      } catch (error) {
+        console.error('计算当日涨跌幅失败:', error);
+      }
+
       return {
         code: fundCode,
         name: basicInfo.name,
         type: basicInfo.type,
         netValue: basicInfo.netValue,
         estimatedValue: valuation.estimatedValue,
-        dayGrowth: 0,
+        dayGrowth: dayGrowth,
         estimatedGrowth: valuation.estimatedGrowth,
         updateTime: valuation.updateTime,
         indexCode: basicInfo.indexCode,
@@ -536,10 +586,50 @@ export class ValuationCalculator {
       const response = await fetch(url);
       const text = await response.text();
 
-      const jsonMatch = text.match(/jsonpgz\((.*)\)/);
-      if (!jsonMatch) return null;
+      const startIndex = text.indexOf('(');
+      const endIndex = text.lastIndexOf(')');
+      if (startIndex < 0 || endIndex <= startIndex) return null;
 
-      const data = JSON.parse(jsonMatch[1]);
+      const raw = text.slice(startIndex + 1, endIndex).trim();
+      if (!raw || raw === 'null') return null;
+
+      let data: {
+        name: string;
+        dwjz: string;
+        gsz?: string;
+        gszzl?: string;
+        gztime?: string;
+      };
+
+      try {
+        data = JSON.parse(raw) as {
+          name: string;
+          dwjz: string;
+          gsz?: string;
+          gszzl?: string;
+          gztime?: string;
+        };
+      } catch (error) {
+        const start = raw.indexOf('{');
+        const end = raw.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+          console.error('Parse fund basic info failed:', error);
+          return null;
+        }
+        data = JSON.parse(raw.slice(start, end + 1)) as {
+          name: string;
+          dwjz: string;
+          gsz?: string;
+          gszzl?: string;
+          gztime?: string;
+        };
+      }
+
+      const parseNumber = (value?: string): number | undefined => {
+        if (value === undefined || value === '') return undefined;
+        const parsed = parseFloat(value);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
 
       // 2. 获取基金详细信息（包含跟踪指数）
       const detailUrl = `/api/funddetail/jbgk_${fundCode}.html`;
@@ -572,7 +662,23 @@ export class ValuationCalculator {
           }
         }
       } catch (error) {
-        console.log('获取基金详细信息失败，使用基础估值方法', error);
+        console.log('获取基金详细信息失败，尝试使用手动配置', error);
+      }
+
+      // 3. 如果自动识别失败，尝试使用手动配置
+      if (!isIndexFund || !indexCode) {
+        const manualConfig = getFundIndexConfig(fundCode);
+        if (manualConfig) {
+          isIndexFund = manualConfig.isIndexFund;
+          indexCode = manualConfig.indexCode;
+          indexName = manualConfig.indexName;
+
+          console.log(`使用手动配置 [${fundCode}]:`, {
+            基金名称: data.name,
+            跟踪指数: indexName,
+            指数代码: indexCode,
+          });
+        }
       }
 
       return {
@@ -582,6 +688,18 @@ export class ValuationCalculator {
         indexCode,
         indexName,
         isIndexFund,
+        // 保存官方估值数据作为回退方案
+        officialEstimatedValue: (() => {
+          const officialDate = data.gztime ? data.gztime.split(' ')[0] : '';
+          if (officialDate !== getChinaDateString()) return undefined;
+          return parseNumber(data.gsz);
+        })(),
+        officialEstimatedGrowth: (() => {
+          const officialDate = data.gztime ? data.gztime.split(' ')[0] : '';
+          if (officialDate !== getChinaDateString()) return undefined;
+          return parseNumber(data.gszzl);
+        })(),
+        officialUpdateTime: data.gztime || undefined,
       };
     } catch (error) {
       console.error('获取基金基本信息失败:', error);

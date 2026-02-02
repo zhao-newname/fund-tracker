@@ -4,6 +4,7 @@ import { fundApi } from '../services/fundApi';
 import { storage } from '../services/storage';
 import PortfolioSummary from './PortfolioSummary';
 import { formatNumber, formatPercent } from '../utils/format';
+import { isTradingTime } from '../utils/tradingTime';
 
 interface FundListProps {
   onFundClick: (code: string) => void;
@@ -18,6 +19,7 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
   const [favorites, setFavorites] = useState<string[]>([]);
   const [holdings, setHoldings] = useState<Record<string, { shares: number; cost: number }>>({});
   const [sortBy, setSortBy] = useState<SortOption>('default');
+  const isTrading = isTradingTime();
 
   useEffect(() => {
     loadFavorites();
@@ -29,23 +31,75 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
     const codes = storage.getFavorites();
     setFavorites(codes);
     setHoldings(storage.getHoldings());
+    const meta = storage.getFundMeta();
+
+    const missingMetaCodes = codes.filter(code => !meta[code]);
+    if (missingMetaCodes.length > 0) {
+      try {
+        const metaResults = await Promise.allSettled(
+          missingMetaCodes.map(code => fundApi.searchFund(code))
+        );
+
+        missingMetaCodes.forEach((code, index) => {
+          const result = metaResults[index];
+          if (result && result.status === 'fulfilled') {
+            const exactMatch = result.value.find(item => item.code === code);
+            if (exactMatch) {
+              storage.updateFundMeta(code, exactMatch.name, exactMatch.type);
+              meta[code] = { name: exactMatch.name, type: exactMatch.type };
+            }
+          }
+        });
+      } catch (error) {
+        console.error('Load fund meta error:', error);
+      }
+    }
 
     if (codes.length === 0) {
       setFunds([]);
+      setLoading(false);
       return;
     }
 
     setLoading(true);
-    const fundPromises = codes.map(code => fundApi.getFundDetail(code));
-    const results = await Promise.all(fundPromises);
-    const validFunds = results.filter((f): f is Fund => f !== null);
-    setFunds(validFunds);
-    setLoading(false);
+    try {
+      const fundPromises = codes.map(code => fundApi.getFundDetail(code));
+      const results = await Promise.allSettled(fundPromises);
+      const resolvedFunds: Fund[] = [];
+
+      codes.forEach((code, index) => {
+        const result = results[index];
+        if (result && result.status === 'fulfilled' && result.value) {
+          resolvedFunds.push(result.value);
+          return;
+        }
+
+        const metaInfo = meta[code];
+        resolvedFunds.push({
+          code,
+          name: metaInfo?.name || code,
+          type: metaInfo?.type || '',
+          netValue: 0,
+          estimatedValue: 0,
+          dayGrowth: 0,
+          estimatedGrowth: 0,
+          updateTime: '',
+          estimateMethod: 'holding',
+        });
+      });
+
+      setFunds(resolvedFunds);
+    } catch (error) {
+      console.error('Load favorites error:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleRemove = (code: string) => {
     storage.removeFavorite(code);
     storage.removeHolding(code);
+    storage.removeFundMeta(code);
     loadFavorites();
     onFundRemoved();
   };
@@ -54,11 +108,26 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
     loadFavorites();
   };
 
+  const calculateDailyProfit = (fund: Fund, holding?: { shares: number; cost: number }) => {
+    if (!holding) return 0;
+
+    if (isTrading) {
+      return (fund.estimatedValue - fund.netValue) * holding.shares;
+    }
+
+    if (!fund.dayGrowth) {
+      return 0;
+    }
+
+    const prevNetValue = fund.netValue / (1 + fund.dayGrowth / 100);
+    return (fund.netValue - prevNetValue) * holding.shares;
+  };
+
   // 排序函数
   const getSortedFunds = () => {
     const fundsWithProfit = funds.map(fund => {
       const holding = holdings[fund.code];
-      const dailyProfit = holding ? (fund.estimatedValue - fund.netValue) * holding.shares : 0;
+      const dailyProfit = calculateDailyProfit(fund, holding);
       const totalProfit = holding ? (fund.estimatedValue - holding.cost) * holding.shares : 0;
       return { fund, dailyProfit, totalProfit };
     });
@@ -127,7 +196,9 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
 
         {/* 列表内容 */}
         {sortedFunds.map(({ fund, dailyProfit, totalProfit }) => {
-          const isPositive = fund.estimatedGrowth >= 0;
+          // 优先显示估值涨跌幅，如果为0则显示实际涨跌幅
+          const displayGrowth = fund.estimatedGrowth !== 0 ? fund.estimatedGrowth : fund.dayGrowth;
+          const isPositive = displayGrowth >= 0;
           const growthColor = isPositive ? 'text-red-600' : 'text-green-600';
 
           return (
@@ -140,7 +211,7 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
                 <div className="font-medium">{fund.name}</div>
               </div>
               <div className={`col-span-2 text-right font-medium ${growthColor}`}>
-                {formatPercent(fund.estimatedGrowth)}
+                {formatPercent(displayGrowth)}
               </div>
               <div className={`col-span-2 text-right font-medium ${dailyProfit >= 0 ? 'text-red-600' : 'text-green-600'}`}>
                 {formatNumber(dailyProfit, 2)}

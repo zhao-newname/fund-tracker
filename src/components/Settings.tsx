@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { storage } from '../services/storage';
 
 interface SettingsProps {
@@ -7,12 +7,9 @@ interface SettingsProps {
 }
 
 export default function Settings({ onClose, onSave }: SettingsProps) {
-  const [refreshInterval, setRefreshInterval] = useState(30);
-
-  useEffect(() => {
-    const settings = storage.getSettings();
-    setRefreshInterval(settings.refreshInterval);
-  }, []);
+  const [refreshInterval, setRefreshInterval] = useState(
+    () => storage.getSettings().refreshInterval
+  );
 
   const handleSave = () => {
     storage.setSettings({ refreshInterval });

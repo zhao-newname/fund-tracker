@@ -2,12 +2,22 @@ const STORAGE_KEYS = {
   FAVORITES: 'fund_favorites',
   HOLDINGS: 'fund_holdings',
   SETTINGS: 'fund_settings',
+  FUND_META: 'fund_meta',
+};
+
+const safeParse = <T>(value: string | null, fallback: T): T => {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
 };
 
 export const storage = {
   getFavorites: (): string[] => {
     const data = localStorage.getItem(STORAGE_KEYS.FAVORITES);
-    return data ? JSON.parse(data) : [];
+    return safeParse(data, []);
   },
 
   setFavorites: (codes: string[]): void => {
@@ -30,7 +40,7 @@ export const storage = {
 
   getHoldings: (): Record<string, { shares: number; cost: number }> => {
     const data = localStorage.getItem(STORAGE_KEYS.HOLDINGS);
-    return data ? JSON.parse(data) : {};
+    return safeParse(data, {});
   },
 
   setHoldings: (holdings: Record<string, { shares: number; cost: number }>): void => {
@@ -49,9 +59,26 @@ export const storage = {
     storage.setHoldings(holdings);
   },
 
+  getFundMeta: (): Record<string, { name: string; type: string }> => {
+    const data = localStorage.getItem(STORAGE_KEYS.FUND_META);
+    return safeParse(data, {});
+  },
+
+  updateFundMeta: (code: string, name: string, type: string): void => {
+    const meta = storage.getFundMeta();
+    meta[code] = { name, type };
+    localStorage.setItem(STORAGE_KEYS.FUND_META, JSON.stringify(meta));
+  },
+
+  removeFundMeta: (code: string): void => {
+    const meta = storage.getFundMeta();
+    delete meta[code];
+    localStorage.setItem(STORAGE_KEYS.FUND_META, JSON.stringify(meta));
+  },
+
   getSettings: (): { refreshInterval: number } => {
     const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-    return data ? JSON.parse(data) : { refreshInterval: 30 };
+    return safeParse(data, { refreshInterval: 30 });
   },
 
   setSettings: (settings: { refreshInterval: number }): void => {

@@ -1,4 +1,3 @@
-import { useState, useEffect } from 'react';
 import { valuationCorrection } from '../services/valuationCorrection';
 import { formatNumber } from '../utils/format';
 
@@ -7,16 +6,7 @@ interface ValuationStatsProps {
 }
 
 export default function ValuationStats({ fundCode }: ValuationStatsProps) {
-  const [stats, setStats] = useState<any>(null);
-
-  useEffect(() => {
-    loadStats();
-  }, [fundCode]);
-
-  const loadStats = () => {
-    const data = valuationCorrection.getStatistics(fundCode);
-    setStats(data);
-  };
+  const stats = valuationCorrection.getStatistics(fundCode);
 
   if (!stats || stats.recordCount === 0) {
     return null;

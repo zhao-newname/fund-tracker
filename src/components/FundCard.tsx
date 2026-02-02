@@ -9,7 +9,9 @@ interface FundCardProps {
 }
 
 export default function FundCard({ fund, holding, onRemove, onClick }: FundCardProps) {
-  const isPositive = fund.estimatedGrowth >= 0;
+  // 优先显示估值涨跌幅，如果为0则显示实际涨跌幅
+  const displayGrowth = fund.estimatedGrowth !== 0 ? fund.estimatedGrowth : fund.dayGrowth;
+  const isPositive = displayGrowth >= 0;
   const growthColor = isPositive ? 'text-red-600' : 'text-green-600';
 
   // 计算当日收益和持有收益
@@ -44,7 +46,7 @@ export default function FundCard({ fund, holding, onRemove, onClick }: FundCardP
         <div className="flex items-center justify-between">
           <span className="text-sm text-gray-500">当日涨幅</span>
           <span className={`text-lg font-medium ${growthColor}`}>
-            {formatPercent(fund.estimatedGrowth)}
+            {formatPercent(displayGrowth)}
           </span>
         </div>
 
