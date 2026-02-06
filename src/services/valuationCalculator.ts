@@ -2,6 +2,12 @@ import type { Fund, StockHoldingDetail, FundHistoryItem } from '../types/fund';
 import { valuationCorrection } from './valuationCorrection';
 import { getFundIndexConfig } from './fundIndexConfig';
 import { getChinaDateString } from '../utils/tradingTime';
+import { getOfficialEstimate } from './officialEstimateApi';
+import { getItickQuotes } from './itickApi';
+
+// Constants
+const INDEX_FUND_POSITION_RATIO = 0.95; // 95% position, 5% cash reserve
+const INDEX_FUND_COVERAGE_RATIO = 95; // Index fund coverage ratio for tracking
 
 interface StockHolding {
   code: string;
@@ -14,6 +20,8 @@ interface StockPrice {
   currentPrice: number;
   prevClose: number;
   changePercent: number;
+  source?: 'tencent' | 'itick';
+  timestamp?: number;
 }
 
 interface IndexPrice {
@@ -39,21 +47,41 @@ interface FundBasicInfo {
 
 export class ValuationCalculator {
   /**
+   * 验证基金代码格式
+   */
+  private validateFundCode(fundCode: string): void {
+    if (!fundCode || typeof fundCode !== 'string') {
+      throw new Error('Fund code is required');
+    }
+    if (!/^\d{6}$/.test(fundCode.trim())) {
+      throw new Error(`Invalid fund code format: ${fundCode}. Expected 6 digits.`);
+    }
+  }
+
+  /**
    * 获取基金持仓详情（包含实时价格）
    */
   async getFundHoldingsWithPrice(fundCode: string): Promise<StockHoldingDetail[]> {
+    this.validateFundCode(fundCode);
+
     try {
       // 1. 获取持仓数据
       const holdings = await this.getFundHoldings(fundCode);
       if (holdings.length === 0) return [];
 
       // 2. 获取股票价格
-      const stockCodes = holdings.map(h => h.code);
-      const priceMap = await this.getStockPrices(stockCodes);
+      const stockCodes = holdings.map(h => h.code).filter(code => code);
+      const nameMap = holdings.reduce<Record<string, string>>((acc, holding) => {
+        if (holding.code) {
+          acc[holding.code] = holding.name;
+        }
+        return acc;
+      }, {});
+      const priceMap = await this.getStockPrices(stockCodes, nameMap);
 
       // 3. 合并数据
       return holdings.map(holding => {
-        const price = priceMap.get(holding.code);
+        const price = priceMap.get(holding.code.toUpperCase());
         return {
           code: holding.code,
           name: holding.name,
@@ -61,6 +89,8 @@ export class ValuationCalculator {
           currentPrice: price?.currentPrice,
           prevClose: price?.prevClose,
           changePercent: price?.changePercent,
+          quoteSource: price?.source,
+          quoteTime: price?.timestamp,
         };
       });
     } catch (error) {
@@ -72,6 +102,8 @@ export class ValuationCalculator {
    * 获取基金持仓数据
    */
   async getFundHoldings(fundCode: string): Promise<StockHolding[]> {
+    this.validateFundCode(fundCode);
+
     try {
       const url = `/api/holdings/FundArchivesDatas.aspx?type=jjcc&code=${fundCode}&topline=10`;
       const response = await fetch(url);
@@ -120,24 +152,109 @@ export class ValuationCalculator {
       console.log('找到行数:', rows.length);
 
       const holdings: StockHolding[] = [];
+
+      const extractCodeToken = (text: string): string => {
+        const match = text.match(/\b([A-Z]{1,5}|\d{4,6})\b/);
+        return match ? match[1].toUpperCase() : '';
+      };
+
+      const extractCodeFromHref = (href?: string | null): string => {
+        if (!href) return '';
+        const htmlMatch = href.match(/([A-Z]{1,5}|\d{5,6})\.html/i);
+        if (htmlMatch) return htmlMatch[1].toUpperCase();
+        const queryMatch = href.match(/code=([A-Z0-9]+)/i);
+        if (queryMatch) return queryMatch[1].toUpperCase();
+        return '';
+      };
+
+      const isLikelyName = (text: string): boolean => {
+        const trimmed = text.trim();
+        if (!trimmed) return false;
+        if (/^\d+(\.\d+)?%?$/.test(trimmed)) return false;
+        return /[\u4e00-\u9fa5]/.test(trimmed) || /[A-Za-z].*[A-Za-z]/.test(trimmed);
+      };
       rows.forEach((row, index) => {
         const cells = row.querySelectorAll('td');
         if (cells.length >= 7) {
-          // 股票代码在第2列的 <a> 标签内
-          const codeLink = cells[1].querySelector('a');
-          const code = codeLink?.textContent?.trim() || '';
+          const rowIndex = index + 1;
+          const indexPrefix = rowIndex.toString();
 
-          // 股票名称在第3列的 <a> 标签内
-          const nameLink = cells[2].querySelector('a');
-          const name = nameLink?.textContent?.trim() || '';
+          const codeCell = cells[1];
+          const nameCell = cells[2];
 
-          // 持仓比例在第7列
+          const codeLink = codeCell.querySelector('a');
+          const codeText = codeLink?.textContent?.trim() || codeCell.textContent?.trim() || '';
+          let code = '';
+
+          if (codeText) {
+            const codeTextNormalized = codeText.replace(/\s+/g, '');
+            if (/^\d{5,6}$/.test(codeTextNormalized) && codeTextNormalized.startsWith(indexPrefix)) {
+              const candidate = codeTextNormalized.slice(indexPrefix.length);
+              if (candidate.length === 4) {
+                code = candidate;
+              }
+            }
+          }
+
+          if (!code) {
+            code = extractCodeToken(codeText);
+          }
+
+          if (!code) {
+            code = extractCodeFromHref(codeLink?.getAttribute('href')) || '';
+          }
+
+          const nameLink = nameCell.querySelector('a');
+          let name = nameLink?.textContent?.trim() || nameCell.textContent?.trim() || '';
+
+          const anchors = Array.from(row.querySelectorAll('a'));
+          const anchorTexts = anchors.map(a => a.textContent?.trim() || '').filter(Boolean);
+          if (!code) {
+            const anchorCode = anchorTexts.find(text => extractCodeToken(text));
+            code = anchorCode ? extractCodeToken(anchorCode) : code;
+          }
+          if (!name) {
+            name = anchorTexts.find(text => isLikelyName(text) && !extractCodeToken(text)) || name;
+          }
+
+          if (!code || !name) {
+            const rowText = row.textContent?.replace(/\s+/g, ' ').trim() || '';
+            if (!code && rowText) {
+              const compactText = rowText.replace(/\s+/g, '');
+              if (/^\d{5,6}$/.test(compactText) && compactText.startsWith(indexPrefix)) {
+                const candidate = compactText.slice(indexPrefix.length);
+                if (candidate.length === 4) {
+                  code = candidate;
+                }
+              }
+              if (!code) {
+                const tokens = rowText.match(/\b([A-Z]{1,5}|\d{4,6})\b/g) || [];
+                if (tokens.length > 0) {
+                  const preferJapan = isLikelyName(name);
+                  if (preferJapan) {
+                    const fourDigit = tokens.find(token => /^\d{4}$/.test(token));
+                    code = fourDigit ? fourDigit.toUpperCase() : tokens[tokens.length - 1].toUpperCase();
+                  } else {
+                    const numeric = tokens.find(token => /^\d{5,6}$/.test(token));
+                    code = (numeric || tokens[tokens.length - 1]).toUpperCase();
+                  }
+                }
+              }
+            }
+            if (!name && rowText) {
+              const cellTexts = Array.from(cells)
+                .map(cell => cell.textContent?.trim() || '')
+                .filter(Boolean);
+              name = cellTexts.find(text => isLikelyName(text) && !extractCodeToken(text)) || name;
+            }
+          }
+
           const ratioText = cells[6]?.textContent?.trim() || '0';
           const ratio = parseFloat(ratioText.replace('%', ''));
 
           console.log(`行 ${index + 1}:`, { code, name, ratio });
 
-          if (code && name && !isNaN(ratio)) {
+          if ((code || name) && !isNaN(ratio)) {
             holdings.push({ code, name, ratio });
           }
         }
@@ -268,19 +385,44 @@ export class ValuationCalculator {
   /**
    * 获取股票实时价格
    */
-  async getStockPrices(stockCodes: string[]): Promise<Map<string, StockPrice>> {
+  async getStockPrices(
+    stockCodes: string[],
+    nameMap: Record<string, string> = {}
+  ): Promise<Map<string, StockPrice>> {
     const priceMap = new Map<string, StockPrice>();
 
     try {
+      const normalizeCode = (code: string): string => code.trim().toUpperCase();
+
+      const formatTencentCode = (code: string): string | null => {
+        const normalized = normalizeCode(code);
+
+        if (/^[A-Z.]{1,5}$/.test(normalized)) {
+          return `us${normalized}`;
+        }
+
+        if (/^\d{6}$/.test(normalized)) {
+          if (normalized.startsWith('6')) return `sh${normalized}`;
+          if (normalized.startsWith('0') || normalized.startsWith('3')) return `sz${normalized}`;
+        }
+
+        if (/^0\d{4}$/.test(normalized)) {
+          return `hk${normalized}`;
+        }
+
+        return null;
+      };
+
       // 转换股票代码格式（添加市场前缀）
-      const formattedCodes = stockCodes.map(code => {
-        if (code.startsWith('6')) return `sh${code}`;
-        if (code.startsWith('0') || code.startsWith('3')) return `sz${code}`;
-        if (code.startsWith('688')) return `sh${code}`;
-        return code;
-      });
+      const formattedCodes = stockCodes
+        .map(formatTencentCode)
+        .filter((code): code is string => Boolean(code));
 
       // 批量获取股票价格（使用腾讯财经API）
+      if (formattedCodes.length === 0) {
+        return priceMap;
+      }
+
       const url = `/api/stock/q=${formattedCodes.join(',')}`;
       const response = await fetch(url);
       const text = await response.text();
@@ -290,7 +432,7 @@ export class ValuationCalculator {
       lines.forEach((line) => {
         const match = line.match(/v_(.*?)="(.*?)";/);
         if (match) {
-          const code = match[1].replace(/^(sh|sz)/, '');
+          const code = match[1].replace(/^(sh|sz|hk|us)/, '');
           const data = match[2].split('~');
 
           if (data.length >= 5) {
@@ -300,17 +442,103 @@ export class ValuationCalculator {
               ? ((currentPrice - prevClose) / prevClose) * 100
               : 0;
 
-            priceMap.set(code, {
+            priceMap.set(code.toUpperCase(), {
               code,
               currentPrice,
               prevClose,
               changePercent,
+              source: 'tencent',
             });
           }
         }
       });
     } catch (error) {
       console.error('获取股票价格失败:', error);
+    }
+
+    const missingCodes = stockCodes
+      .map(code => code.trim())
+      .filter(code => code && !priceMap.has(code.toUpperCase()));
+
+    if (missingCodes.length > 0) {
+      const isLikelyJapanName = (name: string) => {
+        return name.includes('株式会社') || /[\u3040-\u30ff]/.test(name);
+      };
+
+      const isLikelyTaiwanName = (name: string) => {
+        return /电子|半导体|工业|科技|电机|股份/.test(name);
+      };
+
+      const groupByRegion: Record<string, string[]> = {
+        JP: [],
+        TW: [],
+        KR: [],
+      };
+
+      missingCodes.forEach(code => {
+        const name = nameMap[code] || '';
+        const upperCode = code.toUpperCase();
+
+        if (/^[A-Z.]{1,5}$/.test(upperCode)) {
+          return;
+        }
+
+        if (/^\d{4,6}$/.test(upperCode)) {
+          if (upperCode.length === 4) {
+            if (isLikelyJapanName(name)) {
+              groupByRegion.JP.push(upperCode);
+              return;
+            }
+            if (isLikelyTaiwanName(name)) {
+              groupByRegion.TW.push(upperCode);
+              return;
+            }
+            groupByRegion.TW.push(upperCode);
+            return;
+          }
+
+          if (upperCode.length === 5) {
+            if (upperCode.startsWith('0')) {
+              return;
+            }
+            if (isLikelyJapanName(name)) {
+              groupByRegion.JP.push(upperCode);
+              return;
+            }
+            groupByRegion.TW.push(upperCode);
+            return;
+          }
+
+          if (upperCode.length === 6) {
+            if (upperCode.startsWith('6') || upperCode.startsWith('3')) {
+              return;
+            }
+            if (upperCode.startsWith('0') && name) {
+              groupByRegion.KR.push(upperCode);
+              return;
+            }
+            groupByRegion.KR.push(upperCode);
+            return;
+          }
+        }
+      });
+
+      for (const [region, codes] of Object.entries(groupByRegion)) {
+        if (codes.length === 0) continue;
+        const itickQuotes = await getItickQuotes(region, codes);
+        itickQuotes.forEach((quote, code) => {
+          if (!priceMap.has(code.toUpperCase())) {
+            priceMap.set(code.toUpperCase(), {
+              code: quote.code,
+              currentPrice: quote.currentPrice,
+              prevClose: quote.prevClose,
+              changePercent: quote.changePercent,
+              source: quote.source,
+              timestamp: quote.timestamp,
+            });
+          }
+        });
+      }
     }
 
     return priceMap;
@@ -329,6 +557,8 @@ export class ValuationCalculator {
     updateTime: string;
     estimateMethod: 'official' | 'holding' | 'index' | 'realtime';
   }> {
+    this.validateFundCode(fundCode);
+
     try {
       // 优先级1: 使用官方估值（最准确）
       if (fundInfo?.officialEstimatedGrowth !== undefined && fundInfo.officialEstimatedValue) {
@@ -393,7 +623,7 @@ export class ValuationCalculator {
       }
 
       // 指数型基金的估值 = 指数涨跌幅 * 95%（考虑5%现金仓位）
-      const estimatedGrowth = indexPrice.changePercent * 0.95;
+      const estimatedGrowth = indexPrice.changePercent * INDEX_FUND_POSITION_RATIO;
       const estimatedValue = lastNetValue * (1 + estimatedGrowth / 100);
 
       console.log(`指数跟踪法估值 [${fundCode}]:`, {
@@ -408,7 +638,7 @@ export class ValuationCalculator {
         fundCode,
         estimatedValue,
         estimatedGrowth,
-        95 // 指数基金覆盖率视为95%
+        INDEX_FUND_COVERAGE_RATIO // 指数基金覆盖率视为95%
       );
 
       return {
@@ -449,14 +679,20 @@ export class ValuationCalculator {
 
       // 2. 获取股票价格
       const stockCodes = holdings.map(h => h.code);
-      const priceMap = await this.getStockPrices(stockCodes);
+      const nameMap = holdings.reduce<Record<string, string>>((acc, holding) => {
+        if (holding.code) {
+          acc[holding.code] = holding.name;
+        }
+        return acc;
+      }, {});
+      const priceMap = await this.getStockPrices(stockCodes, nameMap);
 
       // 3. 计算估值涨跌幅
       let totalWeightedChange = 0;
       let totalWeight = 0;
 
       holdings.forEach((holding) => {
-        const price = priceMap.get(holding.code);
+        const price = priceMap.get(holding.code.toUpperCase());
         if (price) {
           totalWeightedChange += price.changePercent * holding.ratio;
           totalWeight += holding.ratio;
@@ -513,6 +749,8 @@ export class ValuationCalculator {
    * 获取基金完整信息（包含自计算估值）
    */
   async getFundWithValuation(fundCode: string): Promise<Fund | null> {
+    this.validateFundCode(fundCode);
+
     try {
       // 1. 获取基金基本信息和最新净值
       const basicInfo = await this.getFundBasicInfo(fundCode);
@@ -582,53 +820,12 @@ export class ValuationCalculator {
   private async getFundBasicInfo(fundCode: string): Promise<FundBasicInfo | null> {
     try {
       // 1. 从天天基金网获取基本信息
-      const url = `/api/fund/js/${fundCode}.js`;
-      const response = await fetch(url);
-      const text = await response.text();
+      const official = await getOfficialEstimate(fundCode);
+      if (!official) return null;
 
-      const startIndex = text.indexOf('(');
-      const endIndex = text.lastIndexOf(')');
-      if (startIndex < 0 || endIndex <= startIndex) return null;
-
-      const raw = text.slice(startIndex + 1, endIndex).trim();
-      if (!raw || raw === 'null') return null;
-
-      let data: {
-        name: string;
-        dwjz: string;
-        gsz?: string;
-        gszzl?: string;
-        gztime?: string;
-      };
-
-      try {
-        data = JSON.parse(raw) as {
-          name: string;
-          dwjz: string;
-          gsz?: string;
-          gszzl?: string;
-          gztime?: string;
-        };
-      } catch (error) {
-        const start = raw.indexOf('{');
-        const end = raw.lastIndexOf('}');
-        if (start < 0 || end <= start) {
-          console.error('Parse fund basic info failed:', error);
-          return null;
-        }
-        data = JSON.parse(raw.slice(start, end + 1)) as {
-          name: string;
-          dwjz: string;
-          gsz?: string;
-          gszzl?: string;
-          gztime?: string;
-        };
-      }
-
-      const parseNumber = (value?: string): number | undefined => {
-        if (value === undefined || value === '') return undefined;
-        const parsed = parseFloat(value);
-        return Number.isFinite(parsed) ? parsed : undefined;
+      const parseNumber = (value?: number): number | undefined => {
+        if (value === undefined) return undefined;
+        return Number.isFinite(value) ? value : undefined;
       };
 
       // 2. 获取基金详细信息（包含跟踪指数）
@@ -655,7 +852,7 @@ export class ValuationCalculator {
             indexCode = this.inferIndexCode(indexName);
 
             console.log(`识别指数型基金 [${fundCode}]:`, {
-              基金名称: data.name,
+              基金名称: official.name,
               跟踪指数: indexName,
               指数代码: indexCode,
             });
@@ -674,7 +871,7 @@ export class ValuationCalculator {
           indexName = manualConfig.indexName;
 
           console.log(`使用手动配置 [${fundCode}]:`, {
-            基金名称: data.name,
+            基金名称: official.name,
             跟踪指数: indexName,
             指数代码: indexCode,
           });
@@ -682,24 +879,24 @@ export class ValuationCalculator {
       }
 
       return {
-        name: data.name,
+        name: official.name,
         type: '',
-        netValue: parseFloat(data.dwjz) || 0,
+        netValue: official.netValue,
         indexCode,
         indexName,
         isIndexFund,
         // 保存官方估值数据作为回退方案
         officialEstimatedValue: (() => {
-          const officialDate = data.gztime ? data.gztime.split(' ')[0] : '';
+          const officialDate = official.estimateTime ? official.estimateTime.split(' ')[0] : '';
           if (officialDate !== getChinaDateString()) return undefined;
-          return parseNumber(data.gsz);
+          return parseNumber(official.estimatedValue);
         })(),
         officialEstimatedGrowth: (() => {
-          const officialDate = data.gztime ? data.gztime.split(' ')[0] : '';
+          const officialDate = official.estimateTime ? official.estimateTime.split(' ')[0] : '';
           if (officialDate !== getChinaDateString()) return undefined;
-          return parseNumber(data.gszzl);
+          return parseNumber(official.estimatedGrowth);
         })(),
-        officialUpdateTime: data.gztime || undefined,
+        officialUpdateTime: official.estimateTime || undefined,
       };
     } catch (error) {
       console.error('获取基金基本信息失败:', error);

@@ -15,3 +15,15 @@ export const formatTime = (timeStr: string): string => {
   if (!timeStr) return '--';
   return timeStr.substring(0, 16).replace('T', ' ');
 };
+
+export const formatTimestamp = (timestamp?: number): string => {
+  if (!timestamp) return '--';
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '--';
+  const yyyy = date.getFullYear();
+  const mm = (date.getMonth() + 1).toString().padStart(2, '0');
+  const dd = date.getDate().toString().padStart(2, '0');
+  const hh = date.getHours().toString().padStart(2, '0');
+  const min = date.getMinutes().toString().padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+};

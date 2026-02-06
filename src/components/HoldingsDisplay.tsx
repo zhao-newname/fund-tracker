@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { StockHoldingDetail } from '../types/fund';
 import { valuationCalculator } from '../services/valuationCalculator';
-import { formatNumber, formatPercent } from '../utils/format';
+import { formatNumber, formatPercent, formatTimestamp } from '../utils/format';
 
 interface HoldingsDisplayProps {
   fundCode: string;
@@ -86,8 +86,10 @@ export default function HoldingsDisplay({ fundCode }: HoldingsDisplayProps) {
               <th className="text-left py-2 px-2">股票代码</th>
               <th className="text-left py-2 px-2">股票名称</th>
               <th className="text-right py-2 px-2">持仓比例</th>
-              <th className="text-right py-2 px-2">最新价</th>
-              <th className="text-right py-2 px-2">涨跌幅</th>
+                <th className="text-right py-2 px-2">最新价</th>
+                <th className="text-right py-2 px-2">涨跌幅</th>
+                <th className="text-right py-2 px-2">来源</th>
+                <th className="text-right py-2 px-2">更新时间</th>
             </tr>
           </thead>
           <tbody>
@@ -101,11 +103,11 @@ export default function HoldingsDisplay({ fundCode }: HoldingsDisplayProps) {
 
               return (
                 <tr
-                  key={holding.code}
+                  key={holding.code || `${holding.name}-${index}`}
                   className="border-b border-gray-100 hover:bg-gray-50"
                 >
                   <td className="py-2 px-2">{index + 1}</td>
-                  <td className="py-2 px-2 font-mono text-xs">{holding.code}</td>
+                  <td className="py-2 px-2 font-mono text-xs">{holding.code || '--'}</td>
                   <td className="py-2 px-2">{holding.name}</td>
                   <td className="py-2 px-2 text-right font-medium">
                     {formatNumber(holding.ratio, 2)}%
@@ -117,6 +119,12 @@ export default function HoldingsDisplay({ fundCode }: HoldingsDisplayProps) {
                     {holding.changePercent !== undefined
                       ? formatPercent(holding.changePercent)
                       : '--'}
+                  </td>
+                  <td className="py-2 px-2 text-right text-xs text-gray-500">
+                    {holding.quoteSource ? holding.quoteSource.toUpperCase() : '--'}
+                  </td>
+                  <td className="py-2 px-2 text-right text-xs text-gray-500">
+                    {formatTimestamp(holding.quoteTime)}
                   </td>
                 </tr>
               );

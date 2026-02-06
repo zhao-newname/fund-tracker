@@ -21,6 +21,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/history/, ''),
       },
+      '/api/eastmoney': {
+        target: 'http://fund.eastmoney.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/eastmoney/, ''),
+      },
       '/api/holdings': {
         target: 'http://fundf10.eastmoney.com',
         changeOrigin: true,
@@ -35,6 +40,16 @@ export default defineConfig({
         target: 'http://qt.gtimg.cn',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api\/stock/, ''),
+      },
+      '/api/itick': {
+        target: 'https://api-free.itick.io',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/itick/, ''),
+      },
+      '/api/itick-alt': {
+        target: 'https://api-free.itick.org',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/itick-alt/, ''),
       },
     },
   },

@@ -3,6 +3,7 @@ import { valuationCalculator } from './valuationCalculator';
 import { valuationCorrection } from './valuationCorrection';
 import { isTradingTime, getChinaDateString } from '../utils/tradingTime';
 import { storage } from './storage';
+import { getOfficialEstimate } from './officialEstimateApi';
 
 // 配置选项
 const USE_CUSTOM_VALUATION = true; // 设置为 true 使用自己的估值计算
@@ -18,48 +19,11 @@ interface FundSearchApiResponse {
   Datas?: FundSearchApiItem[];
 }
 
-interface FundApiFundData {
-  fundcode: string;
-  name: string;
-  dwjz: string;
-  jzrq: string;
-  gsz?: string;
-  gszzl?: string;
-  gztime?: string;
-}
-
 interface FundHistoryResponse {
   Data?: {
     LSJZList?: FundHistoryItem[];
   };
 }
-
-const parseFundApiPayload = (text: string): FundApiFundData | null => {
-  if (!text) return null;
-
-  const start = text.indexOf('(');
-  const end = text.lastIndexOf(')');
-  if (start < 0 || end <= start) return null;
-
-  const raw = text.slice(start + 1, end).trim();
-  if (!raw || raw === 'null') return null;
-
-  try {
-    return JSON.parse(raw) as FundApiFundData;
-  } catch (error) {
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(raw.slice(start, end + 1)) as FundApiFundData;
-      } catch {
-        // fall through
-      }
-    }
-    console.error('Parse fund payload failed:', error);
-    return null;
-  }
-};
 
 export const fundApi = {
   searchFund: async (keyword: string): Promise<FundSearchResult[]> => {
@@ -141,34 +105,24 @@ export const fundApi = {
       if (!isTrading) {
         console.log('非交易时间，使用官方净值');
       }
-      const url = `/api/fund/js/${code}.js`;
-      const response = await fetch(url);
-      const text = await response.text();
-
-      const data = parseFundApiPayload(text);
-      if (!data) {
+      const official = await getOfficialEstimate(code);
+      if (!official) {
         return await buildFallbackFromHistory();
       }
 
       const existingMeta = storage.getFundMeta()[code];
-      if (data.name && (!existingMeta || existingMeta.name !== data.name)) {
-        storage.updateFundMeta(code, data.name, existingMeta?.type || '');
+      if (official.name && (!existingMeta || existingMeta.name !== official.name)) {
+        storage.updateFundMeta(code, official.name, existingMeta?.type || '');
       }
 
-      const parseNumber = (value?: string): number | undefined => {
-        if (value === undefined || value === '') return undefined;
-        const parsed = parseFloat(value);
-        return Number.isFinite(parsed) ? parsed : undefined;
-      };
-
-      const officialUpdateTime = data.gztime || '';
+      const officialUpdateTime = official.estimateTime || '';
       const officialDate = officialUpdateTime ? officialUpdateTime.split(' ')[0] : '';
       const isOfficialToday = officialDate === getChinaDateString();
-      const officialEstimatedValue = isOfficialToday ? parseNumber(data.gsz) : undefined;
-      const officialEstimatedGrowth = isOfficialToday ? parseNumber(data.gszzl) : undefined;
+      const officialEstimatedValue = isOfficialToday ? official.estimatedValue : undefined;
+      const officialEstimatedGrowth = isOfficialToday ? official.estimatedGrowth : undefined;
 
-      const apiNetValue = parseFloat(data.dwjz) || 0;
-      const apiDate = data.jzrq || '';
+      const apiNetValue = official.netValue;
+      const apiDate = official.netValueDate || '';
 
       // 获取历史数据用于计算昨日净值
       const historyData = await fundApi.getFundHistory(code, 10);
@@ -219,8 +173,8 @@ export const fundApi = {
       const updateTime = isOfficialToday && officialUpdateTime ? officialUpdateTime : effectiveDate;
 
       return {
-        code: data.fundcode,
-        name: data.name,
+        code: official.code,
+        name: official.name,
         type: '',
         netValue: effectiveNetValue,
         estimatedValue, // 非交易时间优先使用官方估值（当日）

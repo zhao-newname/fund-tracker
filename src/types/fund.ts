@@ -47,4 +47,6 @@ export interface StockHoldingDetail {
   prevClose?: number;
   changePercent?: number;
   marketValue?: number;
+  quoteSource?: 'tencent' | 'itick';
+  quoteTime?: number;
 }
