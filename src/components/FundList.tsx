@@ -5,6 +5,7 @@ import { storage } from '../services/storage';
 import PortfolioSummary from './PortfolioSummary';
 import { formatNumber, formatPercent } from '../utils/format';
 import { isTradingTime } from '../utils/tradingTime';
+import { RefreshCw, Trash2, Search } from 'lucide-react';
 
 interface FundListProps {
   onFundClick: (code: string) => void;
@@ -147,9 +148,14 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
   if (favorites.length === 0) {
     return (
       <div className="w-full max-w-4xl mx-auto p-4">
-        <div className="text-center py-12">
-          <p className="text-lg text-gray-500 mb-4">暂无持仓</p>
-          <p className="text-sm text-gray-400">请使用搜索功能添加基金</p>
+        <div className="text-center py-16 bg-white dark:bg-neutral-800 rounded-lg shadow-md">
+          <div className="flex justify-center mb-4">
+            <div className="p-4 bg-neutral-100 dark:bg-neutral-700 rounded-full">
+              <Search className="text-neutral-400 dark:text-neutral-500" size={48} />
+            </div>
+          </div>
+          <p className="text-lg text-neutral-700 dark:text-neutral-300 mb-2 font-medium">暂无持仓</p>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">请使用搜索功能添加基金</p>
         </div>
       </div>
     );
@@ -162,12 +168,12 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
       <PortfolioSummary funds={funds} holdings={holdings} />
 
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-xl font-bold">持仓明细</h2>
-        <div className="flex gap-2 items-center">
+        <h2 className="text-xl font-bold text-neutral-900 dark:text-neutral-50">持仓明细</h2>
+        <div className="flex gap-3 items-center">
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOption)}
-            className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="px-4 py-2 border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-50 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all"
           >
             <option value="default">默认排序</option>
             <option value="growth">按涨跌幅</option>
@@ -177,16 +183,17 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
           <button
             onClick={handleRefresh}
             disabled={loading}
-            className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:bg-gray-300"
+            className="flex items-center gap-2 px-4 py-2 bg-primary-500 text-white rounded-lg hover:bg-primary-600 disabled:bg-neutral-300 dark:disabled:bg-neutral-700 disabled:cursor-not-allowed transition-all"
           >
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
             {loading ? '刷新中...' : '刷新'}
           </button>
         </div>
       </div>
 
-      <div className="bg-white rounded-lg shadow-md overflow-hidden">
+      <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-md overflow-hidden">
         {/* 表头 */}
-        <div className="grid grid-cols-12 gap-4 px-4 py-3 bg-gray-50 border-b border-gray-200 font-medium text-sm text-gray-700">
+        <div className="grid grid-cols-12 gap-4 px-4 py-3 bg-neutral-50 dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-700 font-medium text-sm text-neutral-700 dark:text-neutral-300">
           <div className="col-span-4">基金名称</div>
           <div className="col-span-2 text-right">当日涨幅</div>
           <div className="col-span-2 text-right">当日收益</div>
@@ -199,25 +206,25 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
           // 优先显示估值涨跌幅，如果为0则显示实际涨跌幅
           const displayGrowth = fund.estimatedGrowth !== 0 ? fund.estimatedGrowth : fund.dayGrowth;
           const isPositive = displayGrowth >= 0;
-          const growthColor = isPositive ? 'text-red-600' : 'text-green-600';
+          const growthColor = isPositive ? 'text-rise dark:text-rise-light' : 'text-fall dark:text-fall-light';
 
           return (
             <div
               key={fund.code}
-              className="grid grid-cols-12 gap-4 px-4 py-4 border-b last:border-b-0 hover:bg-gray-50 cursor-pointer"
+              className="grid grid-cols-12 gap-4 px-4 py-4 border-b border-neutral-100 dark:border-neutral-700 last:border-b-0 hover:bg-neutral-50 dark:hover:bg-neutral-700/50 cursor-pointer transition-colors"
               onClick={() => onFundClick(fund.code)}
             >
               <div className="col-span-4">
-                <div className="font-medium">{fund.name}</div>
+                <div className="font-medium text-neutral-900 dark:text-neutral-50">{fund.name}</div>
               </div>
               <div className={`col-span-2 text-right font-medium ${growthColor}`}>
-                {formatPercent(displayGrowth)}
+                {displayGrowth >= 0 ? '+' : ''}{formatPercent(displayGrowth)}
               </div>
-              <div className={`col-span-2 text-right font-medium ${dailyProfit >= 0 ? 'text-red-600' : 'text-green-600'}`}>
-                {formatNumber(dailyProfit, 2)}
+              <div className={`col-span-2 text-right font-medium ${dailyProfit >= 0 ? 'text-rise dark:text-rise-light' : 'text-fall dark:text-fall-light'}`}>
+                {dailyProfit >= 0 ? '+' : ''}{formatNumber(dailyProfit, 2)}
               </div>
-              <div className={`col-span-3 text-right font-medium ${totalProfit >= 0 ? 'text-red-600' : 'text-green-600'}`}>
-                {formatNumber(totalProfit, 2)}
+              <div className={`col-span-3 text-right font-medium ${totalProfit >= 0 ? 'text-rise dark:text-rise-light' : 'text-fall dark:text-fall-light'}`}>
+                {totalProfit >= 0 ? '+' : ''}{formatNumber(totalProfit, 2)}
               </div>
               <div className="col-span-1 text-right">
                 <button
@@ -225,9 +232,10 @@ export default function FundList({ onFundClick, onFundRemoved }: FundListProps) 
                     e.stopPropagation();
                     handleRemove(fund.code);
                   }}
-                  className="text-gray-400 hover:text-red-500 text-xl"
+                  className="p-1 text-neutral-400 hover:text-rise dark:hover:text-rise-light transition-colors"
+                  title="删除"
                 >
-                  ×
+                  <Trash2 size={16} />
                 </button>
               </div>
             </div>
